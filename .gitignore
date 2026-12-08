@@ -1,0 +1,4 @@
+build/*
+!build/maze_runner.asm
+!build/screenshot_*.png
+tools/java_path.txt
