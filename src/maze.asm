@@ -232,6 +232,19 @@ maze_place_items:
     mv   a1, s3
     li   a2, CELL_EXIT
     jal  maze_set
+    # Open the inner corner next to the exit. Without this, the locked
+    # exit could be the only way through to the key (unwinnable maze).
+    li   a0, 2
+    li   t0, 1
+    beq  s2, t0, maze_pi_ix         # exit on the left side: x = 2
+    li   a0, 28
+maze_pi_ix:
+    li   a1, 2
+    beq  s3, t0, maze_pi_iy         # exit on the top side: y = 2
+    li   a1, 22
+maze_pi_iy:
+    li   a2, CELL_FLOOR
+    jal  maze_set
     # key: up to 300 tries, far enough from the exit
     li   s6, 0                      # tries
 maze_pi_key:
