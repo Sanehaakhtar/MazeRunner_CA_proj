@@ -2382,6 +2382,10 @@ act_as_ok:
 game_pause_t:   .word 0
 game_last_sec:  .word -1
 game_start_lvl: .word 1         # start level picked in the main menu
+# Same file as hiscore_file, spelled differently on purpose: if the load at
+# startup finds no file, RARS 1.6 refuses to open that exact name again.
+game_save_file: .asciz "./maze_hi.dat"
+    .align 2
 
 .text
 
@@ -2424,8 +2428,10 @@ game_main_level:
     beq a0, t0, game_main_won
     li t0, RES_DEAD
     beq a0, t0, game_main_dead
+    mv s0, a0                   # s0 = result (survives the call)
+    jal game_check_high         # quit/restart must keep a record score too
     li t0, RES_RESTART
-    beq a0, t0, game_main_newgame
+    beq s0, t0, game_main_newgame
     j game_main_title           # RES_QUIT
 game_main_won:
     la t0, time_left_ms
@@ -2848,7 +2854,7 @@ game_lh_ret:
 #   Changes : a0-a2, a7, t0 (ecalls only)
 # ---------------------------------------------------------------
 game_save_hiscore:
-    la a0, hiscore_file
+    la a0, game_save_file
     li a1, 1
     li a7, 1024
     ecall
