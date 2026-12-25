@@ -11,6 +11,10 @@ ren_px:   .word 0,0,0,0
 ren_py:   .word 0,0,0,0
 ren_pc:   .word 0,0,0,0
 ren_off8: .byte 0,-1, 1,0, 0,1, -1,0,  -1,-1, 1,-1, 1,1, -1,1   # orth then diag (dx,dy)
+    .align 2
+ren_item_n:   .word 0       # number of entries in ren_item_idx
+ren_item_idx: .space 64     # maze[] index (halfword) of each item and the exit
+.eqv REN_MAX_ITEMS    32         # capacity of ren_item_idx
 .eqv REN_PLIFE        7          # sparkle lifetime in frames
 .eqv REN_C_ENEMY_HOT  0xFF8A80   # chasing enemy flicker
 .eqv REN_C_ENEMY_CALM 0x7C4DFF   # patrolling enemy pulse
@@ -18,7 +22,8 @@ ren_off8: .byte 0,-1, 1,0, 0,1, -1,0,  -1,-1, 1,-1, 1,1, -1,1   # orth then diag
 
 # ---------------------------------------------------------------
 # ren_reset
-#   Purpose : clear seen[], forget last positions, request full redraw
+#   Purpose : clear seen[], list the item cells, forget last positions,
+#             request full redraw. Call it after the items are placed.
 #   Inputs  : none
 #   Outputs : none
 #   Changes : ABI (a/t registers)
@@ -32,6 +37,27 @@ ren_reset_loop:
     sb   zero, 0(t3)
     addi t1, t1, 1
     blt  t1, t2, ren_reset_loop
+    # list every coin, key, clock and exit once, so that ren_frame does
+    # not have to scan all 800 cells to animate them
+    la   t0, maze
+    li   t1, 0                     # cell index
+    la   t3, ren_item_idx
+    li   t4, 0                     # items found
+ren_reset_scan:
+    add  t5, t0, t1
+    lbu  t5, 0(t5)
+    li   t6, CELL_COIN
+    blt  t5, t6, ren_reset_next    # floor or wall
+    li   t6, REN_MAX_ITEMS
+    bge  t4, t6, ren_reset_next    # list full
+    sh   t1, 0(t3)
+    addi t3, t3, 2
+    addi t4, t4, 1
+ren_reset_next:
+    addi t1, t1, 1
+    blt  t1, t2, ren_reset_scan
+    la   t0, ren_item_n
+    sw   t4, 0(t0)
     la   t0, ren_lpx
     li   t1, -1
     sw   t1, 0(t0)
@@ -589,27 +615,24 @@ ren_fr_anim:
     lw   t0, 0(t0)
     andi t0, t0, 3                  # ANIM_PERIOD-1 (ANIM_PERIOD = 4)
     bnez t0, ren_fr_save
-    li   s0, 0
+    la   t0, ren_item_n
+    lw   s1, 0(t0)                  # items left (R is not needed any more)
+    la   s0, ren_item_idx           # list pointer
+    blez s1, ren_fr_save
 ren_fr_aloop:
+    lhu  a0, 0(s0)                  # cell index
     la   t1, maze
-    add  t1, t1, s0
+    addi s0, s0, 2
+    add  t1, t1, a0
     lbu  t1, 0(t1)
+    addi s1, s1, -1
     li   t2, CELL_COIN
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_KEY
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_CLOCK
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_EXIT
-    bne  t1, t2, ren_fr_anext
-ren_fr_adraw:
-    andi a0, s0, 31
-    srli a1, s0, 5
+    blt  t1, t2, ren_fr_anext       # already picked up
+    srli a1, a0, 5
+    andi a0, a0, 31
     jal  ren_draw_cell
 ren_fr_anext:
-    addi s0, s0, 1
-    li   t0, MAZE_CELLS
-    blt  s0, t0, ren_fr_aloop
+    bnez s1, ren_fr_aloop
 ren_fr_save:
     jal  ren_save_pos
 ren_fr_exit:
