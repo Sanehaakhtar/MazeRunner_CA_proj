@@ -724,6 +724,19 @@ maze_place_items:
     mv   a1, s3
     li   a2, CELL_EXIT
     jal  maze_set
+    # Open the inner corner next to the exit. Without this, the locked
+    # exit could be the only way through to the key (unwinnable maze).
+    li   a0, 2
+    li   t0, 1
+    beq  s2, t0, maze_pi_ix         # exit on the left side: x = 2
+    li   a0, 28
+maze_pi_ix:
+    li   a1, 2
+    beq  s3, t0, maze_pi_iy         # exit on the top side: y = 2
+    li   a1, 22
+maze_pi_iy:
+    li   a2, CELL_FLOOR
+    jal  maze_set
     # key: up to 300 tries, far enough from the exit
     li   s6, 0                      # tries
 maze_pi_key:
@@ -919,6 +932,10 @@ ren_px:   .word 0,0,0,0
 ren_py:   .word 0,0,0,0
 ren_pc:   .word 0,0,0,0
 ren_off8: .byte 0,-1, 1,0, 0,1, -1,0,  -1,-1, 1,-1, 1,1, -1,1   # orth then diag (dx,dy)
+    .align 2
+ren_item_n:   .word 0       # number of entries in ren_item_idx
+ren_item_idx: .space 64     # maze[] index (halfword) of each item and the exit
+.eqv REN_MAX_ITEMS    32         # capacity of ren_item_idx
 .eqv REN_PLIFE        7          # sparkle lifetime in frames
 .eqv REN_C_ENEMY_HOT  0xFF8A80   # chasing enemy flicker
 .eqv REN_C_ENEMY_CALM 0x7C4DFF   # patrolling enemy pulse
@@ -926,7 +943,8 @@ ren_off8: .byte 0,-1, 1,0, 0,1, -1,0,  -1,-1, 1,-1, 1,1, -1,1   # orth then diag
 
 # ---------------------------------------------------------------
 # ren_reset
-#   Purpose : clear seen[], forget last positions, request full redraw
+#   Purpose : clear seen[], list the item cells, forget last positions,
+#             request full redraw. Call it after the items are placed.
 #   Inputs  : none
 #   Outputs : none
 #   Changes : ABI (a/t registers)
@@ -940,6 +958,27 @@ ren_reset_loop:
     sb   zero, 0(t3)
     addi t1, t1, 1
     blt  t1, t2, ren_reset_loop
+    # list every coin, key, clock and exit once, so that ren_frame does
+    # not have to scan all 800 cells to animate them
+    la   t0, maze
+    li   t1, 0                     # cell index
+    la   t3, ren_item_idx
+    li   t4, 0                     # items found
+ren_reset_scan:
+    add  t5, t0, t1
+    lbu  t5, 0(t5)
+    li   t6, CELL_COIN
+    blt  t5, t6, ren_reset_next    # floor or wall
+    li   t6, REN_MAX_ITEMS
+    bge  t4, t6, ren_reset_next    # list full
+    sh   t1, 0(t3)
+    addi t3, t3, 2
+    addi t4, t4, 1
+ren_reset_next:
+    addi t1, t1, 1
+    blt  t1, t2, ren_reset_scan
+    la   t0, ren_item_n
+    sw   t4, 0(t0)
     la   t0, ren_lpx
     li   t1, -1
     sw   t1, 0(t0)
@@ -1497,27 +1536,24 @@ ren_fr_anim:
     lw   t0, 0(t0)
     andi t0, t0, 3                  # ANIM_PERIOD-1 (ANIM_PERIOD = 4)
     bnez t0, ren_fr_save
-    li   s0, 0
+    la   t0, ren_item_n
+    lw   s1, 0(t0)                  # items left (R is not needed any more)
+    la   s0, ren_item_idx           # list pointer
+    blez s1, ren_fr_save
 ren_fr_aloop:
+    lhu  a0, 0(s0)                  # cell index
     la   t1, maze
-    add  t1, t1, s0
+    addi s0, s0, 2
+    add  t1, t1, a0
     lbu  t1, 0(t1)
+    addi s1, s1, -1
     li   t2, CELL_COIN
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_KEY
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_CLOCK
-    beq  t1, t2, ren_fr_adraw
-    li   t2, CELL_EXIT
-    bne  t1, t2, ren_fr_anext
-ren_fr_adraw:
-    andi a0, s0, 31
-    srli a1, s0, 5
+    blt  t1, t2, ren_fr_anext       # already picked up
+    srli a1, a0, 5
+    andi a0, a0, 31
     jal  ren_draw_cell
 ren_fr_anext:
-    addi s0, s0, 1
-    li   t0, MAZE_CELLS
-    blt  s0, t0, ren_fr_aloop
+    bnez s1, ren_fr_aloop
 ren_fr_save:
     jal  ren_save_pos
 ren_fr_exit:
@@ -2209,29 +2245,53 @@ act_eu_done:
 #   Purpose : find an enemy standing on (x,y)
 #   Inputs  : a0 = x, a1 = y
 #   Outputs : a0 = enemy index + 1, or 0 if none
-#   Changes : a0, t0-t5
+#   Changes : a0, t0-t6
+#   Note    : loop fully unrolled for MAX_ENEMIES = 4 (Part 3). Relies on
+#             enemy_count, enemy_x, enemy_y being in the globals.asm order.
 # ---------------------------------------------------------------
 act_enemy_at:
-    la t0, enemy_count
-    lw t0, 0(t0)                # t0 = count
-    li t1, 0                    # t1 = i
-    la t2, enemy_x
-    la t3, enemy_y
-act_ea_loop:
-    bge t1, t0, act_ea_none
-    lw t4, 0(t2)
-    bne t4, a0, act_ea_next
-    lw t5, 0(t3)
-    bne t5, a1, act_ea_next
-    addi a0, t1, 1
-    ret
-act_ea_next:
-    addi t1, t1, 1
-    addi t2, t2, 4
-    addi t3, t3, 4
-    j act_ea_loop
+    la   t6, enemy_x            # one base address for all three arrays
+    lw   t0, 0(t6)              # x of enemies 0..3, loaded back to back
+    lw   t1, 4(t6)
+    lw   t2, 8(t6)
+    lw   t3, 12(t6)
+    lw   t4, -12(t6)            # enemy_count
+    beq  t0, a0, act_ea_x0      # rare: fall through when x differs
+act_ea_1:
+    beq  t1, a0, act_ea_x1
+act_ea_2:
+    beq  t2, a0, act_ea_x2
+act_ea_3:
+    beq  t3, a0, act_ea_x3
 act_ea_none:
-    li a0, 0
+    li   a0, 0
+    ret
+act_ea_x0:                      # same column as enemy 0: check y
+    lw   t5, 16(t6)
+    blez t4, act_ea_none        # slot not in use (also fills the load slot)
+    bne  t5, a1, act_ea_1
+    li   a0, 1
+    ret
+act_ea_x1:
+    lw   t5, 20(t6)
+    li   t0, 2
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_2
+    li   a0, 2
+    ret
+act_ea_x2:
+    lw   t5, 24(t6)
+    li   t0, 3
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_3
+    li   a0, 3
+    ret
+act_ea_x3:
+    lw   t5, 28(t6)
+    li   t0, 4
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_none
+    li   a0, 4
     ret
 
 # ---------------------------------------------------------------
@@ -2386,6 +2446,14 @@ game_start_lvl: .word 1         # start level picked in the main menu
 # startup finds no file, RARS 1.6 refuses to open that exact name again.
 game_save_file: .asciz "./maze_hi.dat"
     .align 2
+# Byte offsets from level_won (order of globals.asm). The main loop keeps
+# &level_won in s1 and reaches these words with a single load or store.
+.eqv GO_LIVES      -48
+.eqv GO_LEVEL_WON  0
+.eqv GO_FLARE      20
+.eqv GO_INVULN     24
+.eqv GO_FRAME      28
+.eqv GO_HUD        96
 
 .text
 
@@ -2577,12 +2645,15 @@ game_ll_flares:
 #   Inputs  : none
 #   Outputs : a0 = RES_WON / RES_DEAD / RES_RESTART / RES_QUIT
 #   Changes : ABI; s registers preserved
-#   Locals  : s0 = key pressed this frame
+#   Locals  : s0 = key pressed this frame, s1 = &level_won, s2 = hud_dirty
+#   Note    : on a normal frame (no key, no hit) every branch falls through
 # ---------------------------------------------------------------
 game_play_level:
     addi sp, sp, -16
     sw ra, 12(sp)
     sw s0, 8(sp)
+    sw s1, 4(sp)
+    sw s2, 0(sp)
     li a0, C_BLACK
     jal core_clear_screen
     # ---------- level reveal: whole maze sweeps in, then darkness falls ----------
@@ -2614,16 +2685,47 @@ game_pl_noreveal:
     sw t1, 0(t0)
     la t0, need_full_redraw
     sw t1, 0(t0)
+    la s1, level_won            # base address for the GO_* offsets
 game_pl_loop:
-    # ---------- frame counter ----------
-    la t0, frame_count
-    lw t1, 0(t0)
+    # ---------- frame counter + INPUT (keyboard poll inlined) ----------
+    lw t1, GO_FRAME(s1)
+    lui t0, 0xFFFF0             # KEY_CTRL = 0xFFFF0000 (fills the load slot)
+    lw t2, 0(t0)                # bit 0 = key waiting
     addi t1, t1, 1
-    sw t1, 0(t0)
-    # ---------- INPUT ----------
+    sw t1, GO_FRAME(s1)
+    andi t2, t2, 1
+    bnez t2, game_pl_key
+    # ---------- UPDATE ----------
+game_pl_update:
+    jal act_enemies_update
+    jal act_check_hit
+    bnez a0, game_pl_hit
+game_pl_timer:
+    jal game_update_timer
+    bnez a0, game_pl_timeout
+game_pl_effects:
+    lw t1, GO_FLARE(s1)
+    lw t2, GO_INVULN(s1)
+    bgtz t1, game_pl_flare_t
+game_pl_inv:
+    bgtz t2, game_pl_inv_t
+    # ---------- DRAW ----------
+game_pl_draw:
+    lw s2, GO_HUD(s1)           # loaded early: used only after the call
+    jal ren_frame
+    bnez s2, game_pl_hud
+game_pl_bar:
+    jal ui_draw_timer_bar
+    jal snd_music_tick
+    # ---------- WAIT (core_sleep inlined) ----------
+    li a0, FRAME_MS
+    li a7, 32
+    ecall
+    j game_pl_loop
+    # ---------- key waiting (rare): decode it ----------
+game_pl_key:
     jal core_read_key
     mv s0, a0
-    beqz s0, game_pl_update
     li t0, KEY_W
     beq s0, t0, game_pl_up
     li t0, KEY_S
@@ -2661,6 +2763,10 @@ game_pl_right:
 game_pl_move:
     jal act_player_move
     jal act_check_hit
+    lw t0, GO_LEVEL_WON(s1)     # only a move can win the level
+    lw t1, GO_LIVES(s1)
+    bnez t0, game_pl_won
+    beqz t1, game_pl_dead
     j game_pl_update
 game_pl_mute:
     jal snd_toggle_mute
@@ -2712,21 +2818,15 @@ game_pl_resume:
     sw t1, 0(t0)
     la t0, hud_dirty
     sw t1, 0(t0)
-    # ---------- UPDATE ----------
-game_pl_update:
-    la t0, level_won
-    lw t0, 0(t0)
-    bnez t0, game_pl_won
-    jal act_enemies_update
-    jal act_check_hit
-    la t0, lives
-    lw t0, 0(t0)
+    j game_pl_update
+    # ---------- rare events of the update step ----------
+game_pl_hit:                    # an enemy touched the player
+    lw t0, GO_LIVES(s1)
     beqz t0, game_pl_dead
-    jal game_update_timer
-    beqz a0, game_pl_flare_t
-    jal act_lose_life           # time ran out: costs a life, timer restarts
-    la t0, lives
-    lw t0, 0(t0)
+    j game_pl_timer
+game_pl_timeout:                # time ran out: costs a life, timer restarts
+    jal act_lose_life
+    lw t0, GO_LIVES(s1)
     beqz t0, game_pl_dead
     jal core_time_ms
     la t0, time_limit_ms
@@ -2734,36 +2834,22 @@ game_pl_update:
     add a0, a0, t1
     la t0, deadline_ms
     sw a0, 0(t0)
-game_pl_flare_t:
-    la t0, flare_frames
-    lw t1, 0(t0)
-    blez t1, game_pl_inv
+    j game_pl_effects
+game_pl_flare_t:                # flare lit: count down, redraw fog at the end
     addi t1, t1, -1
-    sw t1, 0(t0)
+    sw t1, GO_FLARE(s1)
     bnez t1, game_pl_inv
-    la t0, need_full_redraw     # flare just ended: redraw fog
+    la t0, need_full_redraw
     li t1, 1
     sw t1, 0(t0)
-game_pl_inv:
-    la t0, invuln_frames
-    lw t1, 0(t0)
-    blez t1, game_pl_draw
-    addi t1, t1, -1
-    sw t1, 0(t0)
-    # ---------- DRAW ----------
-game_pl_draw:
-    jal ren_frame
-    la t0, hud_dirty
-    lw t0, 0(t0)
-    beqz t0, game_pl_bar
+    j game_pl_inv
+game_pl_inv_t:                  # player blinking after a hit: count down
+    addi t2, t2, -1
+    sw t2, GO_INVULN(s1)
+    j game_pl_draw
+game_pl_hud:
     jal ui_draw_hud
-game_pl_bar:
-    jal ui_draw_timer_bar
-    jal snd_music_tick
-    # ---------- WAIT ----------
-    li a0, FRAME_MS
-    jal core_sleep
-    j game_pl_loop
+    j game_pl_bar
 game_pl_won:
     li a0, RES_WON
     j game_pl_ret
@@ -2776,6 +2862,8 @@ game_pl_restart:
 game_pl_quit:
     li a0, RES_QUIT
 game_pl_ret:
+    lw s2, 0(sp)
+    lw s1, 4(sp)
     lw s0, 8(sp)
     lw ra, 12(sp)
     addi sp, sp, 16
@@ -3139,34 +3227,102 @@ ui_d2t_done:
 #   Purpose : split 0..9999 into 4 decimal digits by repeated subtraction
 #   Inputs  : a0 = value, a1 = address of 4-byte buffer
 #   Outputs : buffer = thousands, hundreds, tens, units (0..9 each)
+#   Note    : loops unrolled 9 times (a digit is at most 9), so there is no
+#             jump back after each subtraction (Part 3)
 #   Changes : a0, t0, t1
 # ---------------------------------------------------------------
 ui_num_to_digits:
     li   t0, 1000
     li   t1, 0
-ui_n2d_k:
     blt  a0, t0, ui_n2d_kd
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_k
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_kd:
     sb   t1, 0(a1)
     li   t0, 100
     li   t1, 0
-ui_n2d_h:
     blt  a0, t0, ui_n2d_hd
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_h
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_hd:
     sb   t1, 1(a1)
     li   t0, 10
     li   t1, 0
-ui_n2d_t:
     blt  a0, t0, ui_n2d_td
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_t
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_td:
     sb   t1, 2(a1)
     sb   a0, 3(a1)
