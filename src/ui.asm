@@ -266,34 +266,102 @@ ui_d2t_done:
 #   Purpose : split 0..9999 into 4 decimal digits by repeated subtraction
 #   Inputs  : a0 = value, a1 = address of 4-byte buffer
 #   Outputs : buffer = thousands, hundreds, tens, units (0..9 each)
+#   Note    : loops unrolled 9 times (a digit is at most 9), so there is no
+#             jump back after each subtraction (Part 3)
 #   Changes : a0, t0, t1
 # ---------------------------------------------------------------
 ui_num_to_digits:
     li   t0, 1000
     li   t1, 0
-ui_n2d_k:
     blt  a0, t0, ui_n2d_kd
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_k
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_kd
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_kd:
     sb   t1, 0(a1)
     li   t0, 100
     li   t1, 0
-ui_n2d_h:
     blt  a0, t0, ui_n2d_hd
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_h
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_hd
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_hd:
     sb   t1, 1(a1)
     li   t0, 10
     li   t1, 0
-ui_n2d_t:
     blt  a0, t0, ui_n2d_td
     sub  a0, a0, t0
     addi t1, t1, 1
-    j    ui_n2d_t
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
+    blt  a0, t0, ui_n2d_td
+    sub  a0, a0, t0
+    addi t1, t1, 1
 ui_n2d_td:
     sb   t1, 2(a1)
     sb   a0, 3(a1)

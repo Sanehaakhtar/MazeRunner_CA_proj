@@ -430,29 +430,53 @@ act_eu_done:
 #   Purpose : find an enemy standing on (x,y)
 #   Inputs  : a0 = x, a1 = y
 #   Outputs : a0 = enemy index + 1, or 0 if none
-#   Changes : a0, t0-t5
+#   Changes : a0, t0-t6
+#   Note    : loop fully unrolled for MAX_ENEMIES = 4 (Part 3). Relies on
+#             enemy_count, enemy_x, enemy_y being in the globals.asm order.
 # ---------------------------------------------------------------
 act_enemy_at:
-    la t0, enemy_count
-    lw t0, 0(t0)                # t0 = count
-    li t1, 0                    # t1 = i
-    la t2, enemy_x
-    la t3, enemy_y
-act_ea_loop:
-    bge t1, t0, act_ea_none
-    lw t4, 0(t2)
-    bne t4, a0, act_ea_next
-    lw t5, 0(t3)
-    bne t5, a1, act_ea_next
-    addi a0, t1, 1
-    ret
-act_ea_next:
-    addi t1, t1, 1
-    addi t2, t2, 4
-    addi t3, t3, 4
-    j act_ea_loop
+    la   t6, enemy_x            # one base address for all three arrays
+    lw   t0, 0(t6)              # x of enemies 0..3, loaded back to back
+    lw   t1, 4(t6)
+    lw   t2, 8(t6)
+    lw   t3, 12(t6)
+    lw   t4, -12(t6)            # enemy_count
+    beq  t0, a0, act_ea_x0      # rare: fall through when x differs
+act_ea_1:
+    beq  t1, a0, act_ea_x1
+act_ea_2:
+    beq  t2, a0, act_ea_x2
+act_ea_3:
+    beq  t3, a0, act_ea_x3
 act_ea_none:
-    li a0, 0
+    li   a0, 0
+    ret
+act_ea_x0:                      # same column as enemy 0: check y
+    lw   t5, 16(t6)
+    blez t4, act_ea_none        # slot not in use (also fills the load slot)
+    bne  t5, a1, act_ea_1
+    li   a0, 1
+    ret
+act_ea_x1:
+    lw   t5, 20(t6)
+    li   t0, 2
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_2
+    li   a0, 2
+    ret
+act_ea_x2:
+    lw   t5, 24(t6)
+    li   t0, 3
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_3
+    li   a0, 3
+    ret
+act_ea_x3:
+    lw   t5, 28(t6)
+    li   t0, 4
+    blt  t4, t0, act_ea_none
+    bne  t5, a1, act_ea_none
+    li   a0, 4
     ret
 
 # ---------------------------------------------------------------
